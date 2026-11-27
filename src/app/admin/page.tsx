@@ -242,13 +242,14 @@ export default function AdminPage() {
         );
         return;
       }
-
+console.log("Starting slot deletion:", slot.id);
       // Delete slot from Supabase
       const { data, error } = await supabase
         .from("parking_slots")
         .delete()
         .eq("id", slot.id)
         .select("id");
+      console.log("Delete response:", { data, error });
 
       if (error) {
         setMessage("Delete failed: " + error.message);
