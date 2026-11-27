@@ -94,8 +94,8 @@ export default function AdminPage() {
     if (slotError || bookingError) {
       setMessage(
         slotError?.message ||
-        bookingError?.message ||
-        "Unable to load data."
+          bookingError?.message ||
+          "Unable to load data."
       );
     } else {
       setSlots(slotData || []);
@@ -112,28 +112,32 @@ export default function AdminPage() {
 
   async function addSlot(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+
     setMessage("");
     setBusy(true);
 
-    const { error } = await supabase.from("parking_slots").insert([
-      {
-        location_name: location.trim(),
-        slot_number: slotNumber.trim(),
-        current_status: "Available",
-      },
-    ]);
+    try {
+      const { error } = await supabase.from("parking_slots").insert([
+        {
+          location_name: location.trim(),
+          slot_number: slotNumber.trim(),
+          current_status: "Available",
+        },
+      ]);
 
-    if (error) {
-      setMessage(error.message);
+      if (error) {
+        setMessage("Unable to add slot: " + error.message);
+        return;
+      }
+
+      setMessage("Parking slot added successfully!");
+      setLocation("");
+      setSlotNumber("");
+
+      await loadData();
+    } finally {
       setBusy(false);
-      return;
     }
-
-    setMessage("Parking slot added successfully!");
-    setLocation("");
-    setSlotNumber("");
-    await loadData();
-    setBusy(false);
   }
 
   function startEditing(slot: ParkingSlot) {
@@ -157,46 +161,57 @@ export default function AdminPage() {
     setBusy(true);
     setMessage("");
 
-    const { error } = await supabase
-      .from("parking_slots")
-      .update({
-        location_name: editLocation.trim(),
-        slot_number: editSlotNumber.trim(),
-      })
-      .eq("id", editingId);
+    try {
+      const { error } = await supabase
+        .from("parking_slots")
+        .update({
+          location_name: editLocation.trim(),
+          slot_number: editSlotNumber.trim(),
+        })
+        .eq("id", editingId);
 
-    if (error) {
-      setMessage(error.message);
+      if (error) {
+        setMessage("Unable to update slot: " + error.message);
+        return;
+      }
+
+      setMessage("Parking slot updated successfully!");
+      cancelEditing();
+      await loadData();
+    } finally {
       setBusy(false);
-      return;
     }
-
-    setMessage("Parking slot updated successfully!");
-    cancelEditing();
-    await loadData();
-    setBusy(false);
   }
 
   async function updateStatus(id: number, status: string) {
     setBusy(true);
     setMessage("");
 
-    const { error } = await supabase
-      .from("parking_slots")
-      .update({ current_status: status })
-      .eq("id", id);
+    try {
+      const { data, error } = await supabase
+        .from("parking_slots")
+        .update({ current_status: status })
+        .eq("id", id)
+        .select("id");
 
-    if (error) {
-      setMessage(error.message);
+      if (error) {
+        setMessage("Unable to update status: " + error.message);
+        return;
+      }
+
+      if (!data || data.length === 0) {
+        setMessage("Status update blocked. Check your Supabase permissions.");
+        return;
+      }
+
+      setMessage("Parking slot status updated!");
+      await loadData();
+    } finally {
       setBusy(false);
-      return;
     }
-
-    setMessage("Parking slot status updated!");
-    await loadData();
-    setBusy(false);
   }
 
+  // DELETE PARKING SLOT
   async function deleteSlot(slot: ParkingSlot) {
     const confirmed = window.confirm(
       `Are you sure you want to delete slot ${slot.slot_number} at ${slot.location_name}?`
@@ -207,40 +222,59 @@ export default function AdminPage() {
     setBusy(true);
     setMessage("");
 
-    const { data: existingBookings, error: checkError } = await supabase
-      .from("bookings")
-      .select("id")
-      .eq("slot_id", slot.id)
-      .limit(1);
+    try {
+      // Check booking history before deleting
+      const { data: existingBookings, error: checkError } =
+        await supabase
+          .from("bookings")
+          .select("id")
+          .eq("slot_id", slot.id)
+          .limit(1);
 
-    if (checkError) {
-      setMessage(checkError.message);
-      setBusy(false);
-      return;
-    }
+      if (checkError) {
+        setMessage("Booking check failed: " + checkError.message);
+        return;
+      }
 
-    if (existingBookings && existingBookings.length > 0) {
+      if (existingBookings && existingBookings.length > 0) {
+        setMessage(
+          "This slot cannot be deleted because it has booking history."
+        );
+        return;
+      }
+
+      // Delete slot from Supabase
+      const { data, error } = await supabase
+        .from("parking_slots")
+        .delete()
+        .eq("id", slot.id)
+        .select("id");
+
+      if (error) {
+        setMessage("Delete failed: " + error.message);
+        return;
+      }
+
+      // Check whether Supabase actually deleted the record
+      if (!data || data.length === 0) {
+        setMessage(
+          "Deletion blocked. Check your Supabase DELETE permission or RLS policy."
+        );
+        return;
+      }
+
+      setMessage("Parking slot deleted successfully!");
+
+      await loadData();
+    } catch (error) {
       setMessage(
-        "This slot cannot be deleted because it has booking history."
+        error instanceof Error
+          ? error.message
+          : "Unexpected deletion error."
       );
+    } finally {
       setBusy(false);
-      return;
     }
-
-    const { error } = await supabase
-      .from("parking_slots")
-      .delete()
-      .eq("id", slot.id);
-
-    if (error) {
-      setMessage(error.message);
-      setBusy(false);
-      return;
-    }
-
-    setMessage("Parking slot deleted successfully!");
-    await loadData();
-    setBusy(false);
   }
 
   async function logout() {
@@ -258,7 +292,6 @@ export default function AdminPage() {
     (slot) => slot.current_status === "Occupied"
   ).length;
 
-  // Reserved is counted from actual confirmed bookings.
   const reserved = bookings.filter(
     (booking) =>
       booking.booking_status === "Confirmed" &&
@@ -277,10 +310,8 @@ export default function AdminPage() {
 
   return (
     <main className="min-h-screen bg-[#f3f7f5] text-gray-900">
-
       <header className="w-full bg-white border-b border-gray-100">
         <div className="mx-auto max-w-6xl px-5 py-3 flex flex-wrap items-center justify-between gap-4">
-
           <div className="flex items-center gap-2">
             <div className="h-10 w-10 rounded-xl bg-green-800 text-white flex items-center justify-center font-bold text-xl">
               P
@@ -313,7 +344,6 @@ export default function AdminPage() {
       </header>
 
       <div className="mx-auto max-w-6xl px-5 py-7">
-
         <section className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="text-xs font-bold tracking-[0.2em] text-amber-700 uppercase mb-3">
@@ -377,6 +407,7 @@ export default function AdminPage() {
               <label className="mb-2 block text-xs font-semibold text-gray-700">
                 Location name
               </label>
+
               <input
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
@@ -390,6 +421,7 @@ export default function AdminPage() {
               <label className="mb-2 block text-xs font-semibold text-gray-700">
                 Slot number
               </label>
+
               <input
                 value={slotNumber}
                 onChange={(e) => setSlotNumber(e.target.value)}
@@ -430,8 +462,10 @@ export default function AdminPage() {
           ) : (
             <div className="space-y-3">
               {slots.map((slot) => (
-                <div key={slot.id} className="rounded-lg border border-gray-100 p-4">
-
+                <div
+                  key={slot.id}
+                  className="rounded-lg border border-gray-100 p-4"
+                >
                   {editingId === slot.id ? (
                     <form
                       onSubmit={updateSlot}
@@ -477,6 +511,7 @@ export default function AdminPage() {
                         <p className="font-bold text-gray-900">
                           {slot.location_name}
                         </p>
+
                         <p className="mt-1 text-sm text-gray-500">
                           Slot {slot.slot_number}
                         </p>
@@ -485,7 +520,9 @@ export default function AdminPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <select
                           value={slot.current_status}
-                          onChange={(e) => updateStatus(slot.id, e.target.value)}
+                          onChange={(e) =>
+                            updateStatus(slot.id, e.target.value)
+                          }
                           disabled={busy}
                           className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800"
                         >
@@ -506,7 +543,7 @@ export default function AdminPage() {
                           type="button"
                           onClick={() => deleteSlot(slot)}
                           disabled={busy}
-                          className="rounded-lg bg-red-50 px-4 py-2 text-sm font-semibold text-red-700"
+                          className="rounded-lg bg-red-50 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50"
                         >
                           Delete
                         </button>
@@ -519,12 +556,13 @@ export default function AdminPage() {
           )}
         </section>
 
-        {/* All Customer Reservations */}
+        {/* Customer Reservations */}
         <section className="mb-6 rounded-xl bg-white p-5 shadow-sm border border-gray-100">
           <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-lg font-extrabold text-gray-900">
               Customer Reservations
             </h3>
+
             <span className="rounded-full bg-amber-100 px-4 py-2 text-sm font-bold text-amber-800">
               {bookings.length} Bookings
             </span>
@@ -555,16 +593,52 @@ export default function AdminPage() {
                     </h4>
 
                     <div className="mt-3 grid grid-cols-1 gap-3 text-sm text-gray-700 sm:grid-cols-2 lg:grid-cols-3">
-                      <p><strong>Customer:</strong> {customer?.full_name || "Not available"}</p>
-                      <p><strong>Email:</strong> {customer?.email || "Not available"}</p>
-                      <p><strong>Phone:</strong> {customer?.phone || "Not available"}</p>
-                      <p><strong>Location:</strong> {slot?.location_name || "Not available"}</p>
-                      <p><strong>Slot:</strong> {slot?.slot_number || booking.slot_id}</p>
-                      <p><strong>Date:</strong> {booking.booking_date}</p>
-                      <p><strong>Entry:</strong> {booking.entry_time}</p>
-                      <p><strong>Exit:</strong> {booking.exit_time}</p>
-                      <p><strong>Booking status:</strong> {booking.booking_status}</p>
-                      <p><strong>Parking status:</strong> {booking.parking_status || "Not set"}</p>
+                      <p>
+                        <strong>Customer:</strong>{" "}
+                        {customer?.full_name || "Not available"}
+                      </p>
+
+                      <p>
+                        <strong>Email:</strong>{" "}
+                        {customer?.email || "Not available"}
+                      </p>
+
+                      <p>
+                        <strong>Phone:</strong>{" "}
+                        {customer?.phone || "Not available"}
+                      </p>
+
+                      <p>
+                        <strong>Location:</strong>{" "}
+                        {slot?.location_name || "Not available"}
+                      </p>
+
+                      <p>
+                        <strong>Slot:</strong>{" "}
+                        {slot?.slot_number || booking.slot_id}
+                      </p>
+
+                      <p>
+                        <strong>Date:</strong> {booking.booking_date}
+                      </p>
+
+                      <p>
+                        <strong>Entry:</strong> {booking.entry_time}
+                      </p>
+
+                      <p>
+                        <strong>Exit:</strong> {booking.exit_time}
+                      </p>
+
+                      <p>
+                        <strong>Booking status:</strong>{" "}
+                        {booking.booking_status}
+                      </p>
+
+                      <p>
+                        <strong>Parking status:</strong>{" "}
+                        {booking.parking_status || "Not set"}
+                      </p>
                     </div>
                   </div>
                 );
@@ -579,7 +653,6 @@ export default function AdminPage() {
         >
           ← Back to Customer Dashboard
         </button>
-
       </div>
     </main>
   );
