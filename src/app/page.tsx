@@ -1,255 +1,187 @@
 
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import Link from "next/link";
+import { supabase } from "../lib/supabase";
 
-type Slot = {
-  id: number | string;
-  current_status: string;
+type ParkingSummary = {
+  total_slots: number;
+  available_slots: number;
+  occupied_slots: number;
+  reserved_slots: number;
 };
 
-type BookingStatus = {
-  slot_id: number | string;
-  parking_status: string;
-};
+export default function Home() {
+  const [summary, setSummary] = useState<ParkingSummary>({
+    total_slots: 0,
+    available_slots: 0,
+    occupied_slots: 0,
+    reserved_slots: 0,
+  });
 
-export default function HomePage() {
-  const [slots, setSlots] = useState<Slot[]>([]);
-  const [bookings, setBookings] = useState<BookingStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
-  const [selectedTime, setSelectedTime] = useState("");
 
-  // Set today's date and current local time
-  useEffect(() => {
-    const now = new Date();
+  async function loadSummary() {
+    const { data, error } = await supabase
+      .rpc("get_parking_summary")
+      .single();
 
-    const date = [
-      now.getFullYear(),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-    ].join("-");
-
-    const time =
-      String(now.getHours()).padStart(2, "0") +
-      ":" +
-      String(now.getMinutes()).padStart(2, "0");
-
-    setSelectedDate(date);
-    setSelectedTime(time);
-  }, []);
-
-  // Load parking slots and their reservation statuses
-  useEffect(() => {
-    async function loadAvailability() {
-      if (!selectedDate || !selectedTime) return;
-
-      setLoading(true);
+    if (error) {
+      setError(error.message);
+    } else {
+      setSummary(data as ParkingSummary);
       setError("");
-
-      const { data: slotData, error: slotError } = await supabase
-        .from("parking_slots")
-        .select("id,current_status");
-
-      if (slotError) {
-        setError(slotError.message);
-        setLoading(false);
-        return;
-      }
-
-      const { data: bookingData, error: bookingError } =
-        await supabase.rpc("get_slot_booking_statuses", {
-          p_booking_date: selectedDate,
-          p_time: selectedTime,
-        });
-
-      if (bookingError) {
-        setError(bookingError.message);
-        setLoading(false);
-        return;
-      }
-
-      setSlots((slotData ?? []) as Slot[]);
-      setBookings((bookingData ?? []) as BookingStatus[]);
-      setLoading(false);
     }
 
-    loadAvailability();
-  }, [selectedDate, selectedTime]);
-
-  // Calculate each slot's current display status
-  function getSlotStatus(slot: Slot) {
-    const booking = bookings.find(
-      (item) => String(item.slot_id) === String(slot.id)
-    );
-
-    if (booking?.parking_status === "Occupied") {
-      return "Occupied";
-    }
-
-    if (booking?.parking_status === "Reserved") {
-      return "Reserved";
-    }
-
-    if (slot.current_status === "Occupied") {
-      return "Occupied";
-    }
-
-    return "Available";
+    setLoading(false);
   }
 
-  const available = slots.filter(
-    (slot) => getSlotStatus(slot) === "Available"
-  ).length;
-
-  const reserved = slots.filter(
-    (slot) => getSlotStatus(slot) === "Reserved"
-  ).length;
-
-  const occupied = slots.filter(
-    (slot) => getSlotStatus(slot) === "Occupied"
-  ).length;
+  useEffect(() => {
+    loadSummary();
+  }, []);
 
   return (
-    <main>
-      {/* Existing hero section */}
-      <section className="hero">
-        <div>
-          <div className="eyebrow">A smarter way to park</div>
+    <main className="min-h-screen bg-[#f3f7f5] text-gray-900">
 
-          <h1>
-            Find your space.
-            <br />
-            Save your time.
-          </h1>
+      <header className="bg-white border-b border-gray-100">
+        <div className="mx-auto max-w-6xl px-5 py-4 flex flex-wrap items-center justify-between gap-4">
 
-          <p>
-            Discover parking locations, check slot details and reserve
-            your parking space before you arrive. Simple, convenient
-            and reliable.
-          </p>
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-green-800 text-xl font-bold text-white">
+              P
+            </div>
 
-          <div className="actions">
-            <Link className="btn" href="/register">
-              Get Started →
-            </Link>
-
-            <Link className="btn secondary" href="/login">
-              Sign In
-            </Link>
+            <div>
+              <h1 className="text-2xl font-extrabold text-gray-900">
+                Smart<span className="text-amber-600">Park</span>
+              </h1>
+              <p className="text-xs text-gray-500">
+                Park smarter. Save time.
+              </p>
+            </div>
           </div>
+
+          <nav className="flex items-center gap-5 text-sm font-medium text-gray-600">
+            <Link href="/" className="hover:text-green-800">
+              Home
+            </Link>
+            <Link href="/dashboard" className="hover:text-green-800">
+              Dashboard
+            </Link>
+            <Link href="/my-bookings" className="hover:text-green-800">
+              My Bookings
+            </Link>
+            <Link href="/login" className="hover:text-green-800">
+              Login
+            </Link>
+          </nav>
+
         </div>
+      </header>
 
-        <div className="hero-art" aria-label="Parking">
-          P
-        </div>
-      </section>
+      <section className="mx-auto max-w-6xl px-5 py-16 text-center">
 
-      {/* Live parking availability */}
-      <section className="container">
-        <div className="eyebrow">Live parking information</div>
-
-        <h2 className="section-title">
-          Parking availability
-        </h2>
-
-        <p className="muted">
-          Check available, reserved and occupied parking spaces.
+        <p className="mb-4 text-xs font-bold tracking-[0.25em] text-amber-700 uppercase">
+          Smart Parking Availability and Reservation
         </p>
 
-        <div className="card" style={{ marginTop: 16 }}>
-          <div className="grid">
-            <label>
-              <span className="muted">Select date</span>
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-              />
-            </label>
+        <h2 className="text-4xl font-extrabold leading-tight text-gray-900 md:text-5xl">
+          Find Your Parking.
+          <br />
+          <span className="text-green-800">
+            Reserve with Ease.
+          </span>
+        </h2>
 
-            <label>
-              <span className="muted">Select time</span>
-              <input
-                type="time"
-                value={selectedTime}
-                onChange={(e) => setSelectedTime(e.target.value)}
-              />
-            </label>
+        <p className="mx-auto mt-5 max-w-2xl text-base leading-7 text-gray-600">
+          Discover parking locations, check available spaces and reserve
+          your parking slot in advance with SmartPark.
+        </p>
+
+        <div className="mt-8 flex flex-wrap justify-center gap-4">
+          <Link
+            href="/login"
+            className="rounded-lg bg-green-800 px-7 py-3 font-semibold text-white hover:bg-green-900"
+          >
+            Book a Parking Slot
+          </Link>
+
+          <Link
+            href="/register"
+            className="rounded-lg border border-green-800 bg-white px-7 py-3 font-semibold text-green-800 hover:bg-green-50"
+          >
+            Create Account
+          </Link>
+        </div>
+
+      </section>
+
+      <section className="mx-auto max-w-6xl px-5 pb-16">
+
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-2xl font-extrabold text-gray-900">
+              Parking Availability
+            </h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Current parking system overview
+            </p>
           </div>
+
+          <button
+            onClick={loadSummary}
+            className="rounded-lg bg-green-100 px-4 py-2 text-sm font-semibold text-green-800 hover:bg-green-200"
+          >
+            Refresh
+          </button>
         </div>
 
         {error && (
-          <div className="notice error" style={{ marginTop: 16 }}>
-            Unable to load parking availability: {error}
-          </div>
+          <p className="mb-4 rounded-lg bg-red-100 p-4 text-sm text-red-700">
+            {error}
+          </p>
         )}
 
-        <div className="grid stats" style={{ marginTop: 20 }}>
-          <div className="card">
-            <div className="muted">Total slots</div>
-            <div className="stat-value">
-              {loading ? "…" : slots.length}
-            </div>
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <p className="text-sm text-gray-500">Total Slots</p>
+            <p className="mt-3 text-3xl font-extrabold text-gray-900">
+              {loading ? "..." : summary.total_slots}
+            </p>
           </div>
 
-          <div className="card">
-            <div className="muted">Available</div>
-            <div className="stat-value">
-              {loading ? "…" : available}
-            </div>
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <p className="text-sm text-gray-500">Available</p>
+            <p className="mt-3 text-3xl font-extrabold text-green-700">
+              {loading ? "..." : summary.available_slots}
+            </p>
           </div>
 
-          <div className="card">
-            <div className="muted">Reserved</div>
-            <div className="stat-value">
-              {loading ? "…" : reserved}
-            </div>
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <p className="text-sm text-gray-500">Occupied</p>
+            <p className="mt-3 text-3xl font-extrabold text-red-600">
+              {loading ? "..." : summary.occupied_slots}
+            </p>
           </div>
 
-          <div className="card">
-            <div className="muted">Occupied</div>
-            <div className="stat-value">
-              {loading ? "…" : occupied}
-            </div>
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <p className="text-sm text-gray-500">Reserved</p>
+            <p className="mt-3 text-3xl font-extrabold text-amber-600">
+              {loading ? "..." : summary.reserved_slots}
+            </p>
           </div>
+
         </div>
+
       </section>
 
-      {/* Existing how it works section */}
-      <section className="container">
-        <div className="eyebrow">How it works</div>
+      <footer className="border-t border-gray-200 bg-white py-6 text-center text-sm text-gray-500">
+        © {new Date().getFullYear()} SmartPark. Park Smarter, Save Time.
+      </footer>
 
-        <h2 className="section-title">
-          Parking made simple
-        </h2>
-
-        <div className="grid slot-grid">
-          <article className="card">
-            <h3>01 · Find parking</h3>
-            <p className="muted">
-              Choose a convenient location and browse parking slots.
-            </p>
-          </article>
-
-          <article className="card">
-            <h3>02 · Reserve a slot</h3>
-            <p className="muted">
-              Select your date and entry and exit times.
-            </p>
-          </article>
-
-          <article className="card">
-            <h3>03 · Park with ease</h3>
-            <p className="muted">
-              Keep your booking reference and view your reservation.
-            </p>
-          </article>
-        </div>
-      </section>
     </main>
   );
 }
