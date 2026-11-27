@@ -1,295 +1,212 @@
 
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabase";
-import type { ParkingSlot } from "@/lib/types";
+import { supabase } from "../../lib/supabase";
 
-type BookingForDisplay = {
-  slot_id: number | string;
-  entry_time: string;
-  exit_time: string;
-  booking_status: string;
-  parking_status: string | null;
+type ParkingSlot = {
+  id: number;
+  current_status: string;
+  location_name: string;
+  slot_number: string;
+};
+
+type ParkingSummary = {
+  total_slots: number;
+  available_slots: number;
+  occupied_slots: number;
+  reserved_slots: number;
 };
 
 export default function DashboardPage() {
   const router = useRouter();
 
+  const [email, setEmail] = useState("");
   const [slots, setSlots] = useState<ParkingSlot[]>([]);
-  const [bookings, setBookings] = useState<BookingForDisplay[]>([]);
-  const [name, setName] = useState("Customer");
+  const [summary, setSummary] = useState<ParkingSummary>({
+    total_slots: 0,
+    available_slots: 0,
+    occupied_slots: 0,
+    reserved_slots: 0,
+  });
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
-  const [selectedTime, setSelectedTime] = useState("");
+
+  async function loadParkingData() {
+    const { data: slotData, error: slotError } = await supabase
+      .from("parking_slots")
+      .select("id, current_status, location_name, slot_number")
+      .order("location_name");
+
+    if (slotError) {
+      setError(slotError.message);
+      return;
+    }
+
+    const { data: summaryData, error: summaryError } = await supabase
+      .rpc("get_parking_summary")
+      .single();
+
+    if (summaryError) {
+      setError(summaryError.message);
+      return;
+    }
+
+    setSlots(slotData || []);
+    setSummary(summaryData as ParkingSummary);
+    setError("");
+  }
 
   useEffect(() => {
-    const now = new Date();
-    const localDate = [
-      now.getFullYear(),
-      String(now.getMonth() + 1).padStart(2, "0"),
-      String(now.getDate()).padStart(2, "0"),
-    ].join("-");
+    async function startDashboard() {
+      const { data, error } = await supabase.auth.getUser();
 
-    const localTime =
-      String(now.getHours()).padStart(2, "0") +
-      ":" +
-      String(now.getMinutes()).padStart(2, "0");
-
-    setSelectedDate(localDate);
-    setSelectedTime(localTime);
-  }, []);
-
-  useEffect(() => {
-    async function load() {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
+      if (error || !data.user) {
         router.replace("/login");
         return;
       }
 
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("full_name")
-        .eq("id", user.id)
-        .maybeSingle();
+      setEmail(data.user.email || "");
 
-      if (profile?.full_name) {
-        setName(profile.full_name);
-      }
-
-      const { data, error: slotError } = await supabase
-        .from("parking_slots")
-        .select("id,location_name,slot_number,current_status")
-        .order("location_name");
-
-      if (slotError) {
-        setError(slotError.message);
-      } else {
-        setSlots((data ?? []) as ParkingSlot[]);
-      }
-
+      await loadParkingData();
       setLoading(false);
     }
 
-    load();
+    startDashboard();
   }, [router]);
 
-  useEffect(() => {
-    async function loadBookings() {
-      if (!selectedDate || !selectedTime) return;
-
-      const { data, error: bookingError } = await supabase
-        .from("bookings")
-        .select(
-          "slot_id,entry_time,exit_time,booking_status,parking_status"
-        )
-        .eq("booking_date", selectedDate)
-        .eq("booking_status", "Confirmed");
-
-      if (bookingError) {
-        setError(bookingError.message);
-        return;
-      }
-
-      setBookings((data ?? []) as BookingForDisplay[]);
-    }
-
-    loadBookings();
-  }, [selectedDate, selectedTime]);
-
-  async function logout() {
+  async function handleLogout() {
     await supabase.auth.signOut();
     router.push("/login");
   }
 
-  function getSlotStatus(slot: ParkingSlot) {
-    const matchingBooking = bookings.find((booking) => {
-      const sameSlot = String(booking.slot_id) === String(slot.id);
-
-      const entry = booking.entry_time.slice(0, 5);
-      const exit = booking.exit_time.slice(0, 5);
-
-      const timeMatches =
-        entry <= selectedTime && selectedTime < exit;
-
-      return sameSlot && timeMatches;
-    });
-
-    if (matchingBooking?.parking_status === "Occupied") {
-      return "Occupied";
-    }
-
-    if (matchingBooking) {
-      return "Reserved";
-    }
-
-    if (slot.current_status === "Occupied") {
-      return "Occupied";
-    }
-
-    return "Available";
+  if (loading) {
+    return (
+      <p className="p-10 text-center text-gray-700">
+        Loading SmartPark...
+      </p>
+    );
   }
 
-  const available = slots.filter(
-    (slot) => getSlotStatus(slot) === "Available"
-  ).length;
-
-  const occupied = slots.filter(
-    (slot) => getSlotStatus(slot) === "Occupied"
-  ).length;
-
-  const reserved = slots.filter(
-    (slot) => getSlotStatus(slot) === "Reserved"
-  ).length;
-
-  const locations = Array.from(
-    new Set(slots.map((slot) => slot.location_name))
-  );
-
   return (
-    <main className="container">
-      <div className="row">
-        <div>
-          <div className="eyebrow">Customer dashboard</div>
-          <h1 className="section-title">Hello, {name} 👋</h1>
-          <p className="muted">
-            Find a parking space that works for you.
+    <main className="min-h-screen bg-slate-100 p-6">
+      <div className="mx-auto max-w-6xl">
+
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-white p-6 shadow">
+          <div>
+            <h1 className="text-3xl font-bold text-green-800">
+              SmartPark
+            </h1>
+            <p className="text-gray-500">
+              Park Smarter, Save Time
+            </p>
+          </div>
+
+          <button
+            onClick={handleLogout}
+            className="rounded-lg bg-red-600 px-5 py-2 text-white"
+          >
+            Logout
+          </button>
+        </header>
+
+        <section className="mt-8">
+          <h2 className="text-2xl font-bold text-gray-800">
+            Welcome to SmartPark!
+          </h2>
+          <p className="mt-2 text-gray-600">
+            Logged in as: {email}
           </p>
-        </div>
+        </section>
 
-        <button className="btn secondary" onClick={logout}>
-          Logout
-        </button>
-      </div>
+        <section className="mt-8">
+          <h2 className="mb-4 text-xl font-bold text-gray-800">
+            Parking Availability
+          </h2>
 
-      {error && <div className="notice error">{error}</div>}
+          {error && (
+            <p className="mb-4 rounded-lg bg-red-100 p-4 text-red-700">
+              {error}
+            </p>
+          )}
 
-      <div className="card" style={{ marginTop: 20 }}>
-        <h2 className="font-bold text-lg">
-          Check parking availability
-        </h2>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
 
-        <div className="grid" style={{ marginTop: 12 }}>
-          <label>
-            <span className="muted">Select date</span>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-            />
-          </label>
+            <div className="rounded-xl bg-white p-6 shadow">
+              <p className="text-gray-500">Total Slots</p>
+              <p className="mt-2 text-3xl font-bold text-gray-900">
+                {summary.total_slots}
+              </p>
+            </div>
 
-          <label>
-            <span className="muted">Select time</span>
-            <input
-              type="time"
-              value={selectedTime}
-              onChange={(e) => setSelectedTime(e.target.value)}
-            />
-          </label>
-        </div>
-      </div>
+            <div className="rounded-xl bg-white p-6 shadow">
+              <p className="text-gray-500">Available Slots</p>
+              <p className="mt-2 text-3xl font-bold text-green-600">
+                {summary.available_slots}
+              </p>
+            </div>
 
-      <div className="grid stats" style={{ marginTop: 20 }}>
-        <div className="card">
-          <div className="muted">Total slots</div>
-          <div className="stat-value">
-            {loading ? "…" : slots.length}
+            <div className="rounded-xl bg-white p-6 shadow">
+              <p className="text-gray-500">Occupied Slots</p>
+              <p className="mt-2 text-3xl font-bold text-red-600">
+                {summary.occupied_slots}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-6 shadow">
+              <p className="text-gray-500">Reserved Slots</p>
+              <p className="mt-2 text-3xl font-bold text-orange-500">
+                {summary.reserved_slots}
+              </p>
+            </div>
+
           </div>
-        </div>
 
-        <div className="card">
-          <div className="muted">Available</div>
-          <div className="stat-value">
-            {loading ? "…" : available}
-          </div>
-        </div>
+          <button
+            onClick={loadParkingData}
+            className="mt-5 rounded-lg bg-green-700 px-5 py-3 text-white"
+          >
+            Refresh Availability
+          </button>
+        </section>
 
-        <div className="card">
-          <div className="muted">Reserved</div>
-          <div className="stat-value">
-            {loading ? "…" : reserved}
-          </div>
-        </div>
+        <section className="mt-8 rounded-xl bg-white p-6 shadow">
+          <h2 className="mb-4 text-xl font-bold text-gray-900">
+            Parking Locations
+          </h2>
 
-        <div className="card">
-          <div className="muted">Occupied</div>
-          <div className="stat-value">
-            {loading ? "…" : occupied}
-          </div>
-        </div>
-      </div>
-
-      <div className="actions">
-        <Link className="btn" href="/reserve">
-          Reserve Parking
-        </Link>
-
-        <Link className="btn secondary" href="/my-bookings">
-          My Bookings
-        </Link>
-      </div>
-
-      <h2 className="section-title">Parking locations</h2>
-
-      {loading ? (
-        <p>Loading parking spaces...</p>
-      ) : (
-        <>
-          {locations.map((location) => {
-            const locationSlots = slots.filter(
-              (slot) => slot.location_name === location
-            );
-
-            return (
-              <section
-                className="card"
-                key={location}
-                style={{ marginBottom: 20 }}
-              >
-                <h3 className="font-bold text-lg">{location}</h3>
-
-                <div className="grid slot-grid">
-                  {locationSlots.map((slot) => {
-                    const status = getSlotStatus(slot);
-
-                    return (
-                      <div
-                        className="card"
-                        key={slot.id}
-                        style={{ marginTop: 12 }}
-                      >
-                        <h3 className="font-bold">
-                          Slot {slot.slot_number}
-                        </h3>
-
-                        <p className="muted">
-                          Status: <strong>{status}</strong>
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <Link
-                  className="btn secondary"
-                  href="/reserve"
-                  style={{ marginTop: 16 }}
+          {slots.length === 0 ? (
+            <p className="text-gray-500">
+              No parking slots found.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {slots.map((slot) => (
+                <div
+                  key={slot.id}
+                  className="flex flex-wrap items-center justify-between gap-3 border-b py-3"
                 >
-                  View slots →
-                </Link>
-              </section>
-            );
-          })}
-        </>
-      )}
+                  <div>
+                    <p className="font-semibold text-gray-900">
+                      {slot.location_name}
+                    </p>
+                    <p className="text-sm text-gray-500">
+                      Slot {slot.slot_number}
+                    </p>
+                  </div>
+
+                  <span className="rounded-full bg-green-100 px-4 py-2 text-sm text-green-800">
+                    {slot.current_status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+      </div>
     </main>
   );
 }
